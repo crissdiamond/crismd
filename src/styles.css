@@ -429,12 +429,13 @@ button, input {
 
 /* Edit Mode (WYSIWYG) Toolbar */
 #edit-toolbar {
-  height: 44px;
+  min-height: 44px;
+  flex-wrap: wrap;
   background-color: var(--bg-secondary);
   border-bottom: 1px solid var(--border-color);
   display: flex;
   align-items: center;
-  padding: 0 16px;
+  padding: 4px 16px;
   gap: 6px;
   flex-shrink: 0;
 }
@@ -443,10 +444,35 @@ button, input {
   display: none;
 }
 
-.edit-cmd-btn {
+#edit-toolbar .edit-cmd-btn,
+#edit-toolbar .table-cmd-btn {
   min-width: 32px;
   width: auto;
+  white-space: nowrap;
   padding: 0 8px;
+}
+
+.table-tools {
+  display: none;
+  gap: 6px;
+}
+
+body.in-table .table-tools {
+  display: inline-flex;
+}
+
+/* Source with no editable form: front matter, comments, raw HTML */
+.source-box {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  color: var(--text-muted);
+  background-color: var(--bg-secondary);
+  border: 1px dashed var(--border-color);
+  border-radius: var(--border-radius);
+  padding: 8px 12px;
+  margin-bottom: 16px;
 }
 
 .edit-toolbar-sep {
@@ -790,6 +816,14 @@ body.editing #edit-toggle-btn {
   text-align: left;
 }
 
+.markdown-body [align="right"] {
+  text-align: right;
+}
+
+.markdown-body [align="center"] {
+  text-align: center;
+}
+
 .markdown-body th {
   background-color: var(--bg-secondary);
   color: var(--text-heading);
@@ -797,7 +831,7 @@ body.editing #edit-toggle-btn {
 }
 
 .markdown-body tr:nth-child(even) td {
-  background-color: rgba(27, 29, 36, 0.3);
+  background-color: rgba(127, 135, 160, 0.08);
 }
 
 /* Blockquotes / Callouts */

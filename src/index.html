@@ -3,6 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' file: data: https: http:; form-action 'none'; base-uri 'none'">
   <title>CrisMD</title>
   <link rel="stylesheet" href="styles.css">
 </head>
@@ -142,6 +143,15 @@
         <button class="icon-btn text-btn edit-cmd-btn" data-cmd="insertUnorderedList" title="Bullet List">•≡</button>
         <button class="icon-btn text-btn edit-cmd-btn" data-cmd="insertOrderedList" title="Numbered List">1≡</button>
         <button class="icon-btn text-btn edit-cmd-btn" data-cmd="formatBlock" data-value="blockquote" title="Quote">❝</button>
+        <span class="edit-toolbar-sep"></span>
+        <button class="icon-btn text-btn table-cmd-btn" data-table="insert-table" title="Insert Table">Table</button>
+        <span class="table-tools">
+          <button class="icon-btn text-btn table-cmd-btn" data-table="add-row" title="Add Row Below">+ Row</button>
+          <button class="icon-btn text-btn table-cmd-btn" data-table="add-column" title="Add Column to the Right">+ Col</button>
+          <button class="icon-btn text-btn table-cmd-btn" data-table="delete-row" title="Delete Row">− Row</button>
+          <button class="icon-btn text-btn table-cmd-btn" data-table="delete-column" title="Delete Column">− Col</button>
+          <button class="icon-btn text-btn table-cmd-btn" data-table="delete-table" title="Delete Table">− Table</button>
+        </span>
         <div class="edit-toolbar-spacer"></div>
         <button id="edit-cancel-btn" class="text-link-btn" title="Discard Changes (Esc)">Cancel</button>
         <button id="edit-save-btn" class="primary-btn edit-save-btn" title="Save (Ctrl+S)">Save</button>
@@ -198,6 +208,8 @@
   <script src="lib/purify.min.js"></script>
   <script src="lib/turndown.js"></script>
   <script src="lib/turndown-plugin-gfm.js"></script>
+  <script src="markdown-blocks.js"></script>
+  <script src="table-tools.js"></script>
   <script src="renderer.js"></script>
 </body>
 </html>

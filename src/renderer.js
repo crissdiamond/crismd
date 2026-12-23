@@ -9,6 +9,8 @@ let currentSearchMatches = [];
 let activeSearchIndex = -1;
 let isEditing = false;
 let editSnapshot = '';
+let editDoc = null; // source blocks of the document being edited
+let isSaving = false;
 
 // DOM Elements
 const sidebar = document.getElementById('sidebar');
@@ -68,11 +70,7 @@ function init() {
   
   // Configure Marked Options
   if (window.marked) {
-    window.marked.setOptions({
-      gfm: true,
-      breaks: true,
-      pedantic: false
-    });
+    MarkdownBlocks.configure(window.marked);
   }
 
   // Check if a file was passed as startup argument
@@ -92,6 +90,13 @@ function init() {
       }
     });
   });
+
+  window.electronAPI.onSaveAndClose(async () => {
+    if (await saveEdit()) window.electronAPI.closeNow();
+  });
+
+  // Pick up changes made by other programs while the app was in the background
+  window.addEventListener('focus', refreshTabs);
 }
 
 // Event Listeners Setup
@@ -157,6 +162,21 @@ function setupEventListeners() {
       e.preventDefault();
       document.execCommand(btn.dataset.cmd, false, btn.dataset.value || null);
     });
+  });
+  document.querySelectorAll('.table-cmd-btn').forEach(btn => {
+    btn.addEventListener('mousedown', (e) => {
+      e.preventDefault();
+      TableTools.run(btn.dataset.table);
+    });
+  });
+  TableTools.setup(markdownBody, markUnsaved);
+  markdownBody.addEventListener('input', markUnsaved);
+  markdownBody.addEventListener('change', (e) => {
+    // Ticking a box changes a property: copy it to the HTML that gets saved
+    if (isEditing && e.target.type === 'checkbox') {
+      e.target.toggleAttribute('checked', e.target.checked);
+      markUnsaved();
+    }
   });
 
   // Search panel events
@@ -255,6 +275,7 @@ function openFileContent(name, filePath, content) {
   // Check if already open
   const existingTab = tabs.find(t => t.path === filePath);
   if (existingTab) {
+    existingTab.content = content;
     switchTab(existingTab.id);
     return;
   }
@@ -396,9 +417,15 @@ function closeTab(tabId) {
 }
 
 // Markdown Rendering
-function sanitizeHtml(html) {
-  // Markdown may embed raw HTML; strip anything executable before injecting
-  return window.DOMPurify ? DOMPurify.sanitize(html) : html;
+async function refreshTabs() {
+  for (const tab of [...tabs]) {
+    const result = await window.electronAPI.readFile(tab.path);
+    if (!result.success || result.content === tab.content) continue;
+    // A document being edited keeps its text: saving will report the conflict
+    if (isEditing && tab.id === activeTabId) continue;
+    tab.content = result.content;
+    if (tab.id === activeTabId) switchTab(tab.id);
+  }
 }
 
 function renderMarkdown(markdownText) {
@@ -412,8 +439,10 @@ function renderMarkdown(markdownText) {
 
   try {
     // Parse Markdown to HTML
-    let htmlContent = sanitizeHtml(window.marked.parse(markdownText));
-    markdownBody.innerHTML = htmlContent;
+    // Markdown may embed raw HTML; strip anything executable before injecting
+    const { front, body } = MarkdownBlocks.splitFrontMatter(MarkdownBlocks.readFormat(markdownText).text);
+    markdownBody.innerHTML = MarkdownBlocks.sanitize(window.marked.parse(body));
+    if (front) markdownBody.prepend(MarkdownBlocks.sourceBox(front));
     
     // Enhance rendered HTML
     enhanceMarkdownDOM();
@@ -476,34 +505,32 @@ function enhanceMarkdownDOM() {
 }
 
 // WYSIWYG Editing
-let turndownService = null;
-
-function getTurndown() {
-  if (!turndownService && window.TurndownService) {
-    turndownService = new TurndownService({
-      headingStyle: 'atx',
-      codeBlockStyle: 'fenced',
-      bulletListMarker: '-'
-    });
-    if (window.turndownPluginGfm) {
-      turndownService.use(turndownPluginGfm.gfm);
-    }
-  }
-  return turndownService;
+function markUnsaved() {
+  if (isEditing) window.electronAPI.setUnsaved(true);
 }
 
 function enterEditMode() {
-  if (isEditing || !activeTabId || !window.marked || !getTurndown()) return;
+  if (isEditing || !activeTabId || !window.marked) return;
   const tab = tabs.find(t => t.id === activeTabId);
   if (!tab) return;
+  if (tab.content.includes('\uFFFD')) {
+    alert('This file isn\'t saved as UTF-8 text, so editing it here could damage it.');
+    return;
+  }
+
+  const doc = MarkdownBlocks.split(MarkdownBlocks.readFormat(tab.content).text);
+  if (!doc) {
+    alert('CrisMD can\'t edit this file without risking changes to other parts of it.');
+    return;
+  }
 
   hideSearchPanel();
-
-  // Re-render without viewer enhancements (copy buttons, wrappers) so the
-  // edited DOM converts cleanly back to Markdown
-  markdownBody.innerHTML = sanitizeHtml(window.marked.parse(tab.content));
+  editDoc = doc;
+  MarkdownBlocks.renderForEditing(markdownBody, editDoc);
   markdownBody.contentEditable = 'true';
+  document.execCommand('defaultParagraphSeparator', false, 'p');
   editSnapshot = markdownBody.innerHTML;
+  TableTools.reset();
 
   isEditing = true;
   document.body.classList.add('editing');
@@ -514,9 +541,11 @@ function enterEditMode() {
 function exitEditMode() {
   isEditing = false;
   editSnapshot = '';
+  editDoc = null;
   markdownBody.contentEditable = 'false';
-  document.body.classList.remove('editing');
+  document.body.classList.remove('editing', 'in-table');
   editToolbar.classList.add('hidden');
+  window.electronAPI.setUnsaved(false);
 
   const tab = tabs.find(t => t.id === activeTabId);
   if (tab) {
@@ -525,26 +554,42 @@ function exitEditMode() {
   }
 }
 
-function saveEdit() {
+// Returns true once the document is safely on disk
+async function saveEdit() {
   const tab = tabs.find(t => t.id === activeTabId);
-  if (!tab) return;
+  if (!tab || !isEditing || isSaving) return false;
 
-  const markdown = getTurndown().turndown(markdownBody.innerHTML);
-  window.electronAPI.saveFile(tab.path, markdown).then(result => {
-    if (result && result.success) {
-      tab.content = markdown;
-      exitEditMode();
-    } else {
-      alert(`Failed to save file: ${result ? result.error : 'unknown error'}`);
+  isSaving = true;
+  try {
+    const format = MarkdownBlocks.readFormat(tab.content);
+    const text = MarkdownBlocks.serialize(markdownBody, editDoc);
+    if (text !== format.text) {
+      const content = MarkdownBlocks.writeFormat(text, format);
+      let result = await window.electronAPI.saveFile(tab.path, content, tab.content);
+      if (result.conflict) {
+        if (!confirm('This file was changed by another program after you opened it.\n\nOK replaces that version with yours. Cancel keeps it and lets you go on editing.')) {
+          return false;
+        }
+        result = await window.electronAPI.saveFile(tab.path, content);
+      }
+      if (!result.success) {
+        alert(`Failed to save file: ${result.error}`);
+        return false;
+      }
+      tab.content = content;
     }
-  });
+    exitEditMode();
+    return true;
+  } catch (err) {
+    alert(`Failed to save file: ${err.message}`);
+    return false;
+  } finally {
+    isSaving = false;
+  }
 }
 
 function cancelEdit() {
-  if (markdownBody.innerHTML !== editSnapshot && !confirm('Discard unsaved changes?')) {
-    return;
-  }
-  exitEditMode();
+  confirmLeaveEditMode();
 }
 
 // Returns false if the user chose to stay in edit mode
