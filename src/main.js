@@ -1,9 +1,15 @@
-const { app, BrowserWindow, ipcMain, dialog } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell } = require('electron');
 const path = require('path');
 const fs = require('fs');
+const { pathToFileURL } = require('url');
+
+const INDEX_FILE = path.join(__dirname, 'index.html');
+const INDEX_URL = pathToFileURL(INDEX_FILE).href;
 
 let mainWindow;
 let fileToOpenOnStartup = null;
+let hasUnsavedEdits = false;
+let closeConfirmed = false;
 
 // Parse arguments to find Markdown files
 function parseArgv(argv) {
@@ -52,7 +58,59 @@ if (!gotTheLock) {
   });
 }
 
+// Only the app's own page may use the file functions below
+function isAppPage(event) {
+  const url = event.senderFrame && event.senderFrame.url;
+  return Boolean(url) && url.split(/[?#]/)[0].toLowerCase() === INDEX_URL.toLowerCase();
+}
+
+function handle(channel, listener) {
+  ipcMain.handle(channel, (event, ...args) => {
+    if (!isAppPage(event)) throw new Error('Not allowed');
+    return listener(event, ...args);
+  });
+}
+
+function openInBrowser(url) {
+  if (/^(https?|mailto):/i.test(url)) shell.openExternal(url);
+}
+
+// Links never replace the app's page: web links go to the default browser
+function keepAppPage(contents) {
+  contents.setWindowOpenHandler(({ url }) => {
+    openInBrowser(url);
+    return { action: 'deny' };
+  });
+  contents.on('will-navigate', (event) => {
+    event.preventDefault();
+    openInBrowser(event.url);
+  });
+}
+
+function askBeforeClosing(event) {
+  if (!hasUnsavedEdits || closeConfirmed) return;
+  event.preventDefault();
+  const choice = dialog.showMessageBoxSync(mainWindow, {
+    type: 'warning',
+    message: 'Save your changes before closing?',
+    detail: 'If you don\'t save, your changes will be lost.',
+    buttons: ['Save', 'Don\'t save', 'Cancel'],
+    defaultId: 0,
+    cancelId: 2,
+    noLink: true
+  });
+  if (choice === 0) mainWindow.webContents.send('save-and-close');
+  if (choice === 1) closeNow();
+}
+
+function closeNow() {
+  closeConfirmed = true;
+  if (mainWindow) mainWindow.close();
+}
+
 function createWindow() {
+  hasUnsavedEdits = false;
+  closeConfirmed = false;
   mainWindow = new BrowserWindow({
     width: 1200,
     height: 800,
@@ -65,11 +123,14 @@ function createWindow() {
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
-      nodeIntegration: false
+      nodeIntegration: false,
+      sandbox: true
     }
   });
 
-  mainWindow.loadFile(path.join(__dirname, 'index.html'));
+  keepAppPage(mainWindow.webContents);
+  mainWindow.on('close', askBeforeClosing);
+  mainWindow.loadFile(INDEX_FILE);
 
   // Open dev tools in development mode if run with --dev
   if (process.argv.includes('--dev')) {
@@ -89,7 +150,7 @@ app.on('window-all-closed', () => {
 });
 
 // IPC Handler - Read file content safely
-ipcMain.handle('read-file', async (event, filePath) => {
+handle('read-file', async (event, filePath) => {
   try {
     const resolvedPath = path.resolve(filePath);
     const content = fs.readFileSync(resolvedPath, 'utf8');
@@ -109,10 +170,16 @@ ipcMain.handle('read-file', async (event, filePath) => {
   }
 });
 
-// IPC Handler - Save file content
-ipcMain.handle('save-file', async (event, filePath, content) => {
+// IPC Handler - Save file content. `expected` is the text the app last read: if
+// the file holds something else by now, nothing is written.
+handle('save-file', async (event, filePath, content, expected) => {
   try {
-    fs.writeFileSync(path.resolve(filePath), content, 'utf8');
+    const resolvedPath = path.resolve(filePath);
+    if (typeof expected === 'string' && fs.existsSync(resolvedPath) &&
+        fs.readFileSync(resolvedPath, 'utf8') !== expected) {
+      return { success: false, conflict: true };
+    }
+    fs.writeFileSync(resolvedPath, content, 'utf8');
     return { success: true };
   } catch (error) {
     return {
@@ -123,7 +190,7 @@ ipcMain.handle('save-file', async (event, filePath, content) => {
 });
 
 // IPC Handler - Open File Dialog
-ipcMain.handle('show-open-dialog', async () => {
+handle('show-open-dialog', async () => {
   if (!mainWindow) return null;
   
   const result = await dialog.showOpenDialog(mainWindow, {
@@ -156,7 +223,7 @@ ipcMain.handle('show-open-dialog', async () => {
 });
 
 // IPC Handler - Get startup file
-ipcMain.handle('get-startup-file', async () => {
+handle('get-startup-file', async () => {
   const file = fileToOpenOnStartup;
   fileToOpenOnStartup = null; // Clear it after consumed
   if (file) {
@@ -172,6 +239,15 @@ ipcMain.handle('get-startup-file', async () => {
     }
   }
   return null;
+});
+
+// Unsaved edits, reported by the page
+ipcMain.on('set-unsaved', (event, value) => {
+  if (isAppPage(event)) hasUnsavedEdits = Boolean(value);
+});
+
+ipcMain.on('close-now', (event) => {
+  if (isAppPage(event)) closeNow();
 });
 
 // Window controls IPC
@@ -193,6 +269,6 @@ ipcMain.on('window-close', () => {
   if (mainWindow) mainWindow.close();
 });
 
-ipcMain.handle('is-window-maximized', () => {
+handle('is-window-maximized', () => {
   return mainWindow ? mainWindow.isMaximized() : false;
 });

@@ -9,7 +9,11 @@ A premium, multitab Markdown viewer built with Electron. CrisMD offers a sleek, 
 - **Modern UI**: Sleek frameless design with responsive layouts and fluid transitions.
 - **Light & Dark Themes**: Toggle between dark and light modes with persistent preference storage.
 - **Zoom Controls**: Easily adjust text size with zoom-in, zoom-out, and reset options.
-- **Minimal WYSIWYG Editing**: Toggle edit mode (Ctrl+E), format with a lightweight toolbar, and save back to Markdown (Ctrl+S) — no Markdown syntax knowledge needed.
+- **WYSIWYG Editing**: Toggle edit mode (Ctrl+E), format with a lightweight toolbar, and save back to Markdown (Ctrl+S) — no Markdown syntax knowledge needed.
+- **Tables**: Insert a table, add or remove rows and columns, move between cells with Tab, and paste tables from Excel or Word.
+- **Careful Saving**: Only the blocks you edit are rewritten. The rest of the file, including front matter, comments and line endings, stays exactly as it was.
+- **No Lost Work**: Closing with unsaved edits asks first, and a file changed by another program is never overwritten without asking.
+- **Safe Links**: Web links open in your default browser.
 - **Find in Page**: Search through documents with highlighting and navigation.
 - **Drag & Drop**: Drag Markdown files directly into the window to open them.
 - **Print / PDF Export**: Clean styling for printing or saving to PDF.
@@ -44,6 +48,13 @@ npm start
 For development mode with DevTools enabled:
 ```bash
 npm start -- --dev
+```
+
+### Running the Tests
+
+The tests drive the real app on temporary files:
+```bash
+npm test
 ```
 
 ### Building the Installer
